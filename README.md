@@ -1,4 +1,4 @@
-# 🎭 Act Pattern
+# 🎭 Act
 ![Status: Alpha](https://img.shields.io/badge/status-alpha-orange)	 
 ![License](https://img.shields.io/github/license/ManasMakde/act?style=flat&color=yellow)  
 
