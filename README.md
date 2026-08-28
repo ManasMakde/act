@@ -126,7 +126,7 @@ You can implement the desired behaviour by overriding these methods:
     - `Outcome.Pending`: Return this if you don't want to immediately exit.
     - `Outcome.Failure`:  Return this if core behaviour failed to complete.
     - `Outcome.Retry`:  Return this if you want the act to perform again.
-4. `Tick()`/`PhysicsTick()`/`LateTick()`: Incase the core logic needs continious ticking updates while performing
+4. `Tick()`/`PhysicsTick()`/`LateTick()`: Incase the core logic needs continuous ticking updates while performing
 5. `Exit()`: Used for cleanup after core logic on each perform
 6. `Cleanup()`: Where your deinitialization teardown logic lives.
 
@@ -328,19 +328,15 @@ void Awake()
 
 
 ## 🗺️ Example
-Here's what a simple top down game player looks like in unity:
-
+Top down game shooter player:
 ```csharp
-using System;
-using UnityEngine;
-
 public class Player : MonoBehaviour
 {
     // Act Properties
     [SerializeField] Theater theater;
     [SerializeField] MoveAct moveAct = new();
+    [SerializeField] LookAct aimAct = new();
     [SerializeField] ShootAct shootAct = new();
-    [SerializeField] AimAct aimAct = new();
 
 
     // Override Methods
@@ -355,7 +351,7 @@ public class Player : MonoBehaviour
 
         // Aim towards mouse pointer
         Vector3 mouseWorldPosition = Camera.main.ScreenToWorldPoint(Input.mousePosition);
-        aimAct.targetRotation = aimAct.RotationTowardsPosition(mouseWorldPosition);
+        aimAct.targetPosition = mouseWorldPosition;
         aimAct.Perform();
 
 
@@ -372,13 +368,14 @@ public class Player : MonoBehaviour
     {
         // Setup acts
         theater = GetComponent<Theater>();
-        aimAct.turnSpeed = 5.0f;
-        aimAct.Init("Aim Act", theater);
         moveAct.Init("Move Act", theater);
+        aimAct.turnSpeed = -1.0f;  // Instant turn
+        aimAct.Init("Aim Act", theater);
         shootAct.Init("Shoot Act", theater);
     }
 }
 ```
+
 
 <details><summary><b>Move Act Class</b></summary>
 
@@ -388,41 +385,77 @@ public class MoveAct : Act
 {
     // Public Properties
     [SerializeField] public float speed = 5f;
-    [SerializeField] public bool useBorder = false;
-    [SerializeField] public Rect border = new Rect(-10f, -10f, 20f, 20f);
     [HideInInspector] public Vector2 direction = new();
-    [HideInInspector] public Rigidbody2D rb;
+
+
+    // Private Properties
+    private Transform ownerTransform;
 
 
     // Override Methods
     protected override void Setup()
     {
-        if (rb == null)
-        {
-            rb = GetOwner().GetComponent<Rigidbody2D>();
-        }
-        rb.gravityScale = 0f;  // No gravity for top down
+        ownerTransform = GetOwner().transform;
     }
     protected override bool CanPerform()
     {
-        return rb != null;
+        return ownerTransform != null;
     }
     protected override Outcome Enter()
     {
-        Vector2 nextPosition = rb.position + direction * speed * GetDelta();
-
-        if (useBorder)
-        {
-            nextPosition.x = Mathf.Clamp(nextPosition.x, border.xMin, border.xMax);
-            nextPosition.y = Mathf.Clamp(nextPosition.y, border.yMin, border.yMax);
-        }
-
-        rb.MovePosition(nextPosition);
+        ownerTransform.position = (Vector2)ownerTransform.position + direction * speed * GetDelta();
         return Outcome.Success;
     }
     protected override void Exit()
     {
         direction = Vector2.zero;
+    }
+}
+```
+</details>
+
+
+<details><summary><b>Look Act Class</b></summary>
+
+```csharp
+[Serializable]
+public class LookAct : Act
+{
+    // Public Properties
+    [SerializeField] public float turnSpeed = 150f;  // Negative = instant turn
+    [SerializeField] public float acceptanceAngle = 0.5f;
+    [HideInInspector] public Vector2 targetPosition = new();
+    [HideInInspector] public Transform targetTransform = null;
+
+
+    // Private Transform
+    Transform ownerTransform;
+
+ 
+    // Override Methods
+    protected override void Setup()
+    {
+        _canReperform = true;
+        _tickFlags = TickFlags.PhysicsTick;  // Enable ticking
+        ownerTransform = GetOwner().transform;
+    }
+    protected override Outcome PhysicsTick()
+    {
+        // Get rotation
+        Vector2 finalPosition = targetTransform != null ? (Vector2)targetTransform.position : targetPosition;
+        Vector2 direction = finalPosition - ownerTransform.position;
+        float goalRotation = Mathf.Atan2(direction.y, direction.x) * Mathf.Rad2Deg;
+
+
+        // Rotate owner
+        float currentRotation = ownerTransform.eulerAngles.z;
+        float newRotation = turnSpeed < 0f ? goalRotation : Mathf.MoveTowardsAngle(currentRotation, goalRotation, turnSpeed * GetPhysicsDelta());
+        ownerTransform.rotation = Quaternion.Euler(0f, 0f, newRotation);
+
+
+        // Exit if reached goal rotation
+        float angleDiff = Mathf.Abs(Mathf.DeltaAngle(currentRotation, goalRotation));
+        return angleDiff <= acceptanceAngle ? Outcome.Success : Outcome.Pending;
     }
 }
 ```
@@ -437,24 +470,7 @@ public class ShootAct : Act
 {
     // Public Properties
     [SerializeField] public GameObject projectilePrefab;
-    [HideInInspector] public Vector2 spawnLocation = new();
-    [HideInInspector] public bool spawnAtOwner = true;
     [HideInInspector] public Vector2 direction = new();
-
-
-    // Private Methods
-    private void SpawnBullet()
-    {
-        // Spawn Bullet
-        var spawnPosition = spawnAtOwner ? GetOwner().transform.position : (Vector3)spawnLocation;
-        GameObject bullet = MonoBehaviour.Instantiate(projectilePrefab, spawnPosition, Quaternion.identity);
-
-
-        // Set bullet direction and owner
-        ProjectileBase bulletScript = bullet.GetComponent<ProjectileBase>();
-        bulletScript.direction = direction;
-        bulletScript.SetOwner(GetOwner());
-    }
 
 
     // Override Methods
@@ -464,83 +480,255 @@ public class ShootAct : Act
     }
     protected override Outcome Enter()
     {
-        SpawnBullet();
+        var spawnPosition = GetOwner().transform.position;
+        GameObject projectileObj = MonoBehaviour.Instantiate(
+            projectilePrefab, 
+            spawnPosition, 
+            Quaternion.identity
+        );
+        Projectile projectile = projectileObj.GetComponent<Projectile>();
+        projectile.direction = direction;
         return Outcome.Success;
     }
     protected override void Exit()
     {
-        // Reset state
         direction = Vector2.zero;
+    }
+}
+```
+</details><br/>
+
+
+Top down web shooting spider enemy AI:
+```csharp
+public class ShooterSpider : MonoBehaviour
+{
+    // Act Properties
+    [SerializeField] Theater theater;
+    [SerializeField] PerpetualAct liveAct = new();
+    [SerializeField] GotoAct wanderAct = new();
+    [SerializeField] WaitAct waitAct = new();
+    [SerializeField] LookAct lookAct = new();
+    [SerializeField] LookAct aimAct = new();
+    [SerializeField] ShootAct shootWebAct = new();
+    [SerializeField] DamageAct damageAct = new();
+
+
+    // Override Methods
+    void Awake()
+    {
+        // Get player transform
+        Transform playerTransform = GameObject.FindGameObjectWithTag("Player").transform;
+        
+        
+        // Setup Acts
+        theater = GetComponent<Theater>();
+
+        liveAct.prologue = (Act act) =>
+        {
+            // Get random position
+            Vector2 randomOffset = UnityEngine.Random.insideUnitCircle * 100;
+            Vector2 randomPosition = (Vector2)transform.position + randomOffset;
+            wanderAct.targetPosition = randomPosition;
+            lookAct.targetPosition = randomPosition;
+
+            // Wander -> aim -> shoot -> wait
+            return Act.Seq(new() {
+                new() { wanderAct, lookAct },
+                new() { aimAct },
+                new() { shootWebAct },
+                new() { waitAct }
+            });
+        };
+        liveAct.Init("Live Act", theater);
+
+        wanderAct.Init("Wander Act", theater);
+
+        waitAct.duration = 2f;
+        waitAct.Init("Wander Wait Act", theater);
+
+        lookAct.turnSpeed = 200f;
+        lookAct.Init("Look Act", theater);
+
+        aimAct.turnSpeed = 200f;
+        aimAct.targetTransform = playerTransform;
+        aimAct.Init("Aim Act", theater);
+
+        shootWebAct.OnPreEnter += (Act act) =>
+        {
+            Vector2 spiderPosition = transform.position;
+            Vector2 playerPosition = playerTransform.position;
+            shootWebAct.direction = (playerPosition - spiderPosition).normalized;
+        };
+        shootWebAct.Init("Shoot Web Act", theater);
+
+        damageAct.AddToBlock(new() { liveAct });  // Stop AI behaviour while damaged
+        damageAct.Init("Damage Act", theater);
+    }
+}
+```
+
+<details><summary><b>Perpetual Act Class</b></summary>
+
+```csharp
+[Serializable]
+public class PerpetualAct : Act
+{
+    protected override void Setup()
+    {
+        _canReperform = true;
+        PerformDeferred();
+    }
+    protected override void Exit()
+    {
+        PerformDeferred();
+    }
+    protected override void UnblockSelf(Act byAct)
+    {
+        base.UnblockSelf(byAct);
+        if (!IsBlocked())
+        {
+            PerformDeferred();
+        }
     }
 }
 ```
 </details>
 
 
-
-<details><summary><b>Aim Act Class</b></summary>
+<details><summary><b>Goto Act Class</b></summary>
 
 ```csharp
 [Serializable]
-public class AimAct : Act
+public class GotoAct : Act
 {
     // Public Properties
-    [SerializeField] public float targetRotation = 0f;
-    [SerializeField] public float turnSpeed = 150f;
-    [HideInInspector] public Rigidbody2D rb;
+    [SerializeField] public float speed = 5f;
+    [SerializeField] public float acceptanceRadius = 1f;
+    [HideInInspector] public Vector2 targetPosition = new();
+    [HideInInspector] public Transform targetTransform = null;
 
 
-    // Public Method
-    public float RotationTowardsPosition(Vector2 position)
-    {
-        Vector2 direction = (Vector2)position - rb.position;
-        return Mathf.Atan2(direction.y, direction.x) * Mathf.Rad2Deg;
-    }
-
-
-    // Private Methods
-    private float CalcRotationLerp(float goalRotation, float deltaTime)
-    {
-        return Mathf.MoveTowardsAngle(rb.rotation, goalRotation, turnSpeed * deltaTime);
-    }
+    // Private Properties
+    private Transform ownerTransform;
 
 
     // Override Methods
     protected override void Setup()
     {
-        _canReperform = true;
-
-
-        // Auto get rigidBody if not provided
-        if (rb == null)
-        {
-            rb = GetOwner().GetComponent<Rigidbody2D>();
-        }
-
-
-        // Enable ticking
-        _tickFlags = TickFlags.PhysicsTick;
-    }
-    protected override bool CanPerform()
-    {
-        // Fail if no rigidbody assigned
-        if (rb == null)
-        {
-            WriteLog("Failed to perform, No rigidbody found!");
-            return false;
-        }
-
-        return true;
+        _tickFlags = TickFlags.PhysicsTick;  // Enable ticking
+        ownerTransform = GetOwner().transform;
     }
     protected override Outcome PhysicsTick()
     {
-        rb.MoveRotation(CalcRotationLerp(targetRotation, GetPhysicsDelta()));
+        Vector2 destination = targetTransform != null ? (Vector2)targetTransform.position : targetPosition;
+        Vector2 currentPosition = ownerTransform.position;
+        float distance = Vector2.Distance(currentPosition, destination);
+
+
+        // Exit if already within range of target
+        if (distance <= acceptanceRadius)
+        {
+            return Outcome.Success;
+        }
+
+
+        // Move towards destination
+        Vector2 direction = (destination - currentPosition).normalized;
+        Vector2 nextPosition = currentPosition + direction * speed * GetPhysicsDelta();
+        ownerTransform.position = nextPosition;
         return Outcome.Pending;
     }
 }
 ```
 </details>
 
+
+<details><summary><b>Wait Act Class</b></summary>
+
+```csharp
+[Serializable]
+public class WaitAct : Act
+{
+    // Public Properties
+    [SerializeField] public float duration = 5f;
+
+
+    // Private Properties
+    private Coroutine waitCoroutine;
+
+
+    // Private Methods
+    private IEnumerator WaitRoutine()
+    {
+        yield return new WaitForSeconds(duration);
+        Finish(Outcome.Success);
+    }
+
+
+    // Override Methods
+    protected override Outcome Enter()
+    {
+        waitCoroutine = GetTheater().StartCoroutine(WaitRoutine());
+        return Outcome.Pending;
+    }
+    protected override void Exit()
+    {
+        if (waitCoroutine != null)
+        {
+            GetTheater().StopCoroutine(waitCoroutine);
+            waitCoroutine = null;
+        }
+    }
+}
+```
+</details>
+
+
+<details><summary><b>Damage Act Class</b></summary>
+
+```csharp
+[Serializable]
+public class DamageAct : Act
+{
+    // Public Properties
+    [SerializeField] public float stunTime = 0.5f;
+
+
+    // Private Properties
+    private Coroutine stunCoroutine;
+
+
+    // Private Methods
+    private IEnumerator StunRoutine()
+    {
+        yield return new WaitForSeconds(stunTime);
+        Finish(Outcome.Success);
+    }
+
+
+    // Override Methods
+    protected override Outcome Enter()
+    {
+        // Damage logic here
+        // ... 
+
+
+        // Stun
+        stunCoroutine = GetTheater().StartCoroutine(StunRoutine());
+        return Outcome.Pending;
+    }
+    protected override void Exit()
+    {
+        if (stunCoroutine != null)
+        {
+            GetTheater().StopCoroutine(stunCoroutine);
+            stunCoroutine = null;
+        }
+    }
+}
+```
+</details>
 
 
 ## ❤️ Sponsors
