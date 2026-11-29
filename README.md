@@ -215,7 +215,7 @@ void Awake()
     myAct.Init();
 
     MyBlockingAct myBlockingAct = new();
-    myBlockingAct.AddToBlock(new() { myAct });
+    myBlockingAct.block = (Act act) => new() { { myAct, Act.BlockType.Persistent } };
     myBlockingAct.Init();
     
 
@@ -256,7 +256,7 @@ void Awake()
     myAct.Init();
 
     MyMainAct myMainAct = new();
-    myMainAct.prologue = (Act act) => new() { myAct };
+    myMainAct.prologue = (Act act) => new() { new() { myAct } };
     myMainAct.Init();
     
 
@@ -265,7 +265,7 @@ void Awake()
 }
 ```
 
-If you have multiple acts you want to chain in prologue sequence you can also use `Seq()` as such:
+If you have multiple acts you want to chain in prologue sequence simply return multiple lists as such:
 ```csharp
 void Awake()
 {
@@ -283,11 +283,11 @@ void Awake()
     actD.Init();
 
     MyMainAct myMainAct = new();
-    myMainAct.prologue = (Act act) => Act.Seq(new() { 
+    myMainAct.prologue = (Act act) => new() { 
         new() { actA }, 
         new() { actB, actC }, 
         new() { actD } 
-    });
+    };
     myMainAct.Init();
     
 
@@ -318,8 +318,11 @@ void Awake()
     // Uses
     theater.SetEnabled(false);  // If a theater is disabled all it's acts will be disabled as well
     theater.IsEnabled();
+    theater.PerformAll();
+    theater.RetryAll();
     theater.AbortAll();
-    theater.AreAnyOngoing();
+    theater.AreAnyPerforming();
+    theater.GetAllPerformingActs();
     theater.GetAllActs();
 }
 ```
@@ -395,7 +398,7 @@ public class MoveAct : Act
     // Override Methods
     protected override void Setup()
     {
-        ownerTransform = GetOwner().transform;
+        ownerTransform = GetTheater().transform;
     }
     protected override bool CanPerform()
     {
@@ -403,7 +406,7 @@ public class MoveAct : Act
     }
     protected override Outcome Enter()
     {
-        ownerTransform.position = (Vector2)ownerTransform.position + direction * speed * GetDelta();
+        ownerTransform.position = (Vector2)ownerTransform.position + direction * speed * Time.deltaTime;
         return Outcome.Success;
     }
     protected override void Exit()
@@ -437,19 +440,19 @@ public class LookAct : Act
     {
         _canReperform = true;
         _tickFlags = TickFlags.PhysicsTick;  // Enable ticking
-        ownerTransform = GetOwner().transform;
+        ownerTransform = GetTheater().transform;
     }
     protected override Outcome PhysicsTick()
     {
         // Get rotation
         Vector2 finalPosition = targetTransform != null ? (Vector2)targetTransform.position : targetPosition;
-        Vector2 direction = finalPosition - ownerTransform.position;
+        Vector2 direction = finalPosition - (Vector2)ownerTransform.position;
         float goalRotation = Mathf.Atan2(direction.y, direction.x) * Mathf.Rad2Deg;
 
 
         // Rotate owner
         float currentRotation = ownerTransform.eulerAngles.z;
-        float newRotation = turnSpeed < 0f ? goalRotation : Mathf.MoveTowardsAngle(currentRotation, goalRotation, turnSpeed * GetPhysicsDelta());
+        float newRotation = turnSpeed < 0f ? goalRotation : Mathf.MoveTowardsAngle(currentRotation, goalRotation, turnSpeed * Time.fixedDeltaTime);
         ownerTransform.rotation = Quaternion.Euler(0f, 0f, newRotation);
 
 
@@ -480,7 +483,7 @@ public class ShootAct : Act
     }
     protected override Outcome Enter()
     {
-        var spawnPosition = GetOwner().transform.position;
+        var spawnPosition = GetTheater().transform.position;
         GameObject projectileObj = MonoBehaviour.Instantiate(
             projectilePrefab, 
             spawnPosition, 
@@ -533,12 +536,12 @@ public class ShooterSpider : MonoBehaviour
             lookAct.targetPosition = randomPosition;
 
             // Wander -> aim -> shoot -> wait
-            return Act.Seq(new() {
+            return new() {
                 new() { wanderAct, lookAct },
                 new() { aimAct },
                 new() { shootWebAct },
                 new() { waitAct }
-            });
+            };
         };
         liveAct.Init("Live Act", theater);
 
@@ -562,7 +565,7 @@ public class ShooterSpider : MonoBehaviour
         };
         shootWebAct.Init("Shoot Web Act", theater);
 
-        damageAct.AddToBlock(new() { liveAct });  // Stop AI behaviour while damaged
+        damageAct.block = (Act act) => new() { { liveAct, Act.BlockType.Persistent } };  // Stop AI behaviour while damaged
         damageAct.Init("Damage Act", theater);
     }
 }
@@ -617,7 +620,7 @@ public class GotoAct : Act
     protected override void Setup()
     {
         _tickFlags = TickFlags.PhysicsTick;  // Enable ticking
-        ownerTransform = GetOwner().transform;
+        ownerTransform = GetTheater().transform;
     }
     protected override Outcome PhysicsTick()
     {
@@ -635,7 +638,7 @@ public class GotoAct : Act
 
         // Move towards destination
         Vector2 direction = (destination - currentPosition).normalized;
-        Vector2 nextPosition = currentPosition + direction * speed * GetPhysicsDelta();
+        Vector2 nextPosition = currentPosition + direction * speed * Time.fixedDeltaTime;
         ownerTransform.position = nextPosition;
         return Outcome.Pending;
     }
