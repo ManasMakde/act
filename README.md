@@ -41,7 +41,7 @@ In example 1, the arrow pointing from an act denotes "who is my prologue" theref
 and as such, first `D` performs then `C` then `B` then finally `A`.  
 <img src="images/prologue-example-1.png" width="400" alt="prologue chain example">
 
-Also keep in mind that no acts within the same prologue chain can block each other.
+Also, ideally, acts within the same prologue chain should not block each other.
 
 > **Terminology Note:**  
 > 1. Acts that come before an act are called **prologue** acts (e.g. `B` is a prologue of `A`)  
