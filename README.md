@@ -146,27 +146,27 @@ To make an act tick you need to do 3 things:
 ```csharp
 public class MyTickAct : Act
 {
-	// Private
-	private int _tickCounter = 0;
+    // Private
+    private int _tickCounter = 0;
 
-	protected override void Setup()
-	{
-		_tickFlags = TickFlags.Tick;
-	}
+    protected override void Setup()
+    {
+        _tickFlags = TickFlags.Tick;
+    }
     protected override Outcome Enter(){
         return Outcome.Pending;
     }
-	protected override Outcome Tick()
-	{
+    protected override Outcome Tick()
+    {
         // Tick 5 times then exit
-		_tickCounter++;
-		if (5 <= _tickCounter)
-		{
-			return Outcome.Success;
-		}
+        _tickCounter++;
+        if (5 <= _tickCounter)
+        {
+            return Outcome.Success;
+        }
 
-		return Outcome.Pending;
-	}
+        return Outcome.Pending;
+    }
 }
 ```
 </details>
